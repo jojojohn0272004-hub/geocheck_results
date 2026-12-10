@@ -699,3 +699,153 @@ ADVISORIES
 
 Reproducibility: master_seed=42
 PS C:\Users\DLBYC\Desktop\Geo_Check-main> 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+###code 
+
+
+
+import argparse
+from pathlib import Path
+
+import numpy as np
+from sklearn.datasets import (
+    fetch_california_housing,
+    fetch_covtype,
+    fetch_openml,
+    get_data_home,
+    load_breast_cancer,
+    load_digits,
+    load_iris,
+    load_wine,
+)
+from sklearn.impute import SimpleImputer
+
+import geocheck
+
+
+def run_synthetic():
+    print("\n" + "=" * 50)
+    print("AUDITING SYNTHETIC DATASET (Gaussian 50D)")
+    print("=" * 50)
+
+    np.random.seed(42)
+    X_synthetic = np.random.randn(500, 50)
+    report = geocheck.audit(X_synthetic)
+    print(report.to_console())
+
+
+def _load_openml_features(data_id):
+    features, _ = fetch_openml(data_id=data_id, as_frame=False, return_X_y=True)
+    return np.asarray(features)
+
+
+def _load_mnist():
+    cache_path = Path(get_data_home()) / "geocheck" / "mnist_784_features.npy"
+    if cache_path.is_file():
+        return np.load(cache_path, mmap_mode="r")
+
+    features, _ = fetch_openml(
+        name="mnist_784",
+        version=1,
+        as_frame=False,
+        return_X_y=True,
+    )
+    return np.asarray(features)
+
+
+def _load_mice_protein():
+    features = _load_openml_features(40966)
+    # Median-impute missing values without dropping rows or features.
+    return SimpleImputer(strategy="median", keep_empty_features=True).fit_transform(features)
+
+
+REAL_WORLD_DATASETS = {
+    "iris": ("Iris", lambda: load_iris(return_X_y=True)[0]),
+    "wine": ("Wine", lambda: load_wine(return_X_y=True)[0]),
+    "breast-cancer": ("Breast Cancer", lambda: load_breast_cancer(return_X_y=True)[0]),
+    "california-housing": (
+        "California Housing",
+        lambda: fetch_california_housing(return_X_y=True)[0],
+    ),
+    "mice-protein": ("Mice Protein", _load_mice_protein),
+    "eeg-eye-state": ("EEG Eye State", lambda: _load_openml_features(1471)),
+    "digits": ("Digits", lambda: load_digits(return_X_y=True)[0]),
+    "mnist": ("MNIST", _load_mnist),
+    "covertype": ("Covertype", lambda: fetch_covtype(return_X_y=True)[0]),
+}
+
+
+def run_real_world(dataset_key, max_samples=None):
+    name, loader = REAL_WORLD_DATASETS[dataset_key]
+    print("\n" + "=" * 50)
+    print(f"AUDITING REAL WORLD DATASET ({name})")
+    print("=" * 50)
+
+    features = loader()
+    if max_samples is not None and len(features) > max_samples:
+        original_samples = len(features)
+        rng = np.random.default_rng(42)
+        indices = rng.choice(original_samples, size=max_samples, replace=False)
+        features = features[indices]
+        print(f"Using a deterministic sample of {max_samples} from {original_samples} rows.")
+
+    report = geocheck.audit(features)
+    print(report.to_console())
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Run GeoCheck demo dataset audits.",
+        epilog=(
+            "Mice Protein, EEG Eye State, MNIST, and Covertype may need downloads. "
+            "MNIST and Covertype audits can be resource-intensive."
+        ),
+    )
+    parser.add_argument(
+        "--datasets",
+        nargs="+",
+        choices=["all", *REAL_WORLD_DATASETS],
+        help="Audit selected datasets; use 'all' to run the full real-world suite.",
+    )
+    parser.add_argument(
+        "--max-samples",
+        type=int,
+        help="Optionally audit a deterministic random sample of at most this many rows.",
+    )
+    args = parser.parse_args()
+
+    if args.max_samples is not None and args.max_samples < 1:
+        parser.error("--max-samples must be a positive integer.")
+
+    if args.datasets is None:
+        run_synthetic()
+        datasets = ["california-housing"]
+    elif "all" in args.datasets:
+        if len(args.datasets) != 1:
+            parser.error("'all' cannot be combined with individual dataset names.")
+        datasets = list(REAL_WORLD_DATASETS)
+    else:
+        datasets = args.datasets
+
+    for dataset_key in datasets:
+        run_real_world(dataset_key, max_samples=args.max_samples)
+
+
+if __name__ == "__main__":
+    main()
+
